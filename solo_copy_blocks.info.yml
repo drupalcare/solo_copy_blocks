@@ -1,6 +1,6 @@
 name: 'Solo Copy Blocks'
 type: module
-description: 'Copies the blocks and their settings from the default theme, such as the W3CSS Theme or one of its sub-themes, to the Solo theme, replacing the blocks already placed in Solo.'
+description: 'Copies the blocks and their settings from the default theme, such as the W3CSS Theme or one of its sub-themes, to the Solo theme, replacing the blocks already placed in Solo. <a href="https://docs.flashwebcenter.com/solo-copy-blocks">Documentation</a>, <a href="https://solo.flashwebcenter.com/solo-copy-blocks">Live demo</a>'
 package: 'Solo'
 core_version_requirement: ^10.1 || ^11 || ^12
 configure: solo_copy_blocks.admin_form
