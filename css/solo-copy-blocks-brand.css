@@ -1,12 +1,12 @@
 /* The Solo Copy Blocks header band: logo, name and purpose, as on the other product
-   settings pages. The rule under it is the Solo Copy Blocks palette colour. */
+   settings pages. The rule under it is the Solo Copy Blocks palette color. */
 .solo-copy-blocks-band {
   display: flex;
   align-items: center;
   gap: 1rem;
   margin-block: 0 1.5rem;
   padding: 1rem 1.25rem;
-  border: 1px solid color-mix(in srgb, currentcolor 15%, transparent);
+  border: 1px solid color-mix(in sRGB, currentColor 15%, transparent);
   border-block-end: 3px solid #6957b5;
   border-radius: 0.75rem;
 }
