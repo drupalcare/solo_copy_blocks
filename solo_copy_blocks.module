@@ -126,11 +126,9 @@ function _solo_copy_blocks_and_config_to_solo_theme($source_theme, $target_theme
         $new_region = 'bottom_fourth';
       }
       elseif ($current_region === 'auto_hidden_blocks') {
-        // If the block was in 'auto_hidden_blocks' region in the old theme
-        // and it doesn't exist in the target theme, set it to be disabled
-        // and move it to the default region.
+        // Blocks from the old 'auto_hidden_blocks' region move to the default
+        // region and keep their status from the source theme.
         $new_region = $default_region;
-        $is_disabled = TRUE;
       }
       // Move the "Messages" block to the "system_messages" region.
       elseif (strpos($block_id, "{$source_theme}_messages") === 0) {
