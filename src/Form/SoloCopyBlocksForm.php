@@ -69,7 +69,7 @@ class SoloCopyBlocksForm extends FormBase {
    */
   public function submitForm(array &$form, FormStateInterface $form_state) {
     // Get the default theme and use it as the source theme.
-    $default_theme = \Drupal::config('system.theme')->get('default');
+    $default_theme = $this->config('system.theme')->get('default');
     _solo_copy_blocks_and_config_to_solo_theme($default_theme, 'solo', 'footer_menu');
   }
 
