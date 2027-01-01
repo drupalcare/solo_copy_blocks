@@ -15,7 +15,7 @@
         "drupal/core": "^10.1 || ^11 || ^12"
     },
     "require-dev": {
-        "drupal/solo": "^1.0"
+        "drupal/solo": "^1.0 || ^2.0"
     },
     "support": {
         "issues": "https://drupal.org/project/issues/solo_copy_blocks",

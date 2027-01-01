@@ -19,14 +19,14 @@ use Drupal\Core\Routing\RouteMatchInterface;
  * Implements hook_help().
  */
 #[LegacyHook]
-function solo_copy_blocks_help($route_name, RouteMatchInterface $route_match) {
+function solo_copy_blocks_help(?string $route_name, RouteMatchInterface $route_match): ?string {
   return \Drupal::classResolver(SoloCopyBlocksHooks::class)->help($route_name, $route_match);
 }
 
 /**
  * Helper function to render README.md.
  */
-function _solo_copy_blocks_helper_render_readme() {
+function _solo_copy_blocks_helper_render_readme(): string {
   $text = file_get_contents(__DIR__ . "/README.md");
 
   if (!\Drupal::moduleHandler()->moduleExists('markdown')) {
@@ -40,7 +40,7 @@ function _solo_copy_blocks_helper_render_readme() {
     ->getRawData();
   $config = ['settings' => $settings];
   $filter = $filter_manager->createInstance('markdown', $config);
-  return $filter->process($text, 'en');
+  return (string) $filter->process($text, 'en');
 }
 
 /**
@@ -58,6 +58,76 @@ function solo_copy_blocks_theme_exists($theme_name) {
 }
 
 /**
+ * Checks that a copy is possible, and tells the user why when it is not.
+ *
+ * @param string $source_theme
+ *   The machine name of the source theme.
+ * @param string $target_theme
+ *   The machine name of the target theme.
+ *
+ * @return bool
+ *   TRUE when the blocks can be copied.
+ */
+function _solo_copy_blocks_can_copy(string $source_theme, string $target_theme): bool {
+  // Check if both the source and target themes are installed.
+  if (!solo_copy_blocks_theme_exists($source_theme) || !solo_copy_blocks_theme_exists($target_theme)) {
+    \Drupal::logger('solo_copy_blocks')->error('Operation aborted because one or both of the themes are not installed. Source: @source, Target: @target', [
+      '@source' => $source_theme,
+      '@target' => $target_theme,
+    ]);
+    \Drupal::messenger()->addError(t('Operation aborted because one or both of the themes are not installed.'));
+    return FALSE;
+  }
+
+  // Copying a theme onto itself would delete every block in it and then find
+  // nothing left to copy back: the site loses its whole block layout. Refuse
+  // before anything is deleted.
+  if ($source_theme === $target_theme) {
+    \Drupal::logger('solo_copy_blocks')->warning('Copy refused: the source theme @source is the same as the target theme @target. No blocks were deleted.', [
+      '@source' => $source_theme,
+      '@target' => $target_theme,
+    ]);
+    \Drupal::messenger()->addError(t('Nothing was copied: the source theme %source is the same as the target theme %target. Set your previous theme (for example W3CSS) as the default theme, then try again. No blocks were deleted.', [
+      '%source' => $source_theme,
+      '%target' => $target_theme,
+    ]));
+    return FALSE;
+  }
+
+  // With nothing to copy, deleting the target's blocks is pure loss.
+  if (!\Drupal::entityTypeManager()->getStorage('block')->loadByProperties(['theme' => $source_theme])) {
+    \Drupal::logger('solo_copy_blocks')->warning('Copy refused: the source theme @source has no blocks. The blocks in @target were left unchanged.', [
+      '@source' => $source_theme,
+      '@target' => $target_theme,
+    ]);
+    \Drupal::messenger()->addError(t('Nothing was copied: the source theme %source has no blocks. The blocks in %target were left unchanged.', [
+      '%source' => $source_theme,
+      '%target' => $target_theme,
+    ]));
+    return FALSE;
+  }
+
+  return TRUE;
+}
+
+/**
+ * Returns the ID the copy of a block gets in the target theme.
+ *
+ * @param string $block_id
+ *   The ID of the source block.
+ * @param string $source_theme
+ *   The machine name of the source theme.
+ * @param string $target_theme
+ *   The machine name of the target theme.
+ *
+ * @return string
+ *   The ID, with the source theme's name replaced by the target's.
+ */
+function _solo_copy_blocks_new_id(string $block_id, string $source_theme, string $target_theme): string {
+  return $target_theme . '_' . preg_replace("/^{$source_theme}_/", '', $block_id);
+}
+
+/**
  * Moves blocks and their configuration from one theme to another.
  *
  * @param string $source_theme
@@ -68,40 +138,11 @@ function solo_copy_blocks_theme_exists($theme_name) {
  *   The machine name of the default region in the target theme to assign blocks
  *   to if their current region does not exist in the target theme.
  */
-function _solo_copy_blocks_and_config_to_solo_theme($source_theme, $target_theme, $default_region = 'footer_menu') {
-  // Check if both the source and target themes are installed.
-  if (solo_copy_blocks_theme_exists($source_theme) && solo_copy_blocks_theme_exists($target_theme)) {
-    // Copying a theme onto itself would delete every block in it below and
-    // then find nothing left to copy back: the site loses its whole block
-    // layout. Refuse before anything is deleted.
-    if ($source_theme === $target_theme) {
-      \Drupal::logger('solo_copy_blocks')->warning('Copy refused: the source theme @source is the same as the target theme @target. No blocks were deleted.', [
-        '@source' => $source_theme,
-        '@target' => $target_theme,
-      ]);
-      \Drupal::messenger()->addError(t('Nothing was copied: the source theme %source is the same as the target theme %target. Set your previous theme (for example W3CSS) as the default theme, then try again. No blocks were deleted.', [
-        '%source' => $source_theme,
-        '%target' => $target_theme,
-      ]));
-      return;
-    }
-
+function _solo_copy_blocks_and_config_to_solo_theme($source_theme, $target_theme, $default_region = 'footer_menu'): void {
+  if (_solo_copy_blocks_can_copy($source_theme, $target_theme)) {
     // Load the source blocks BEFORE deleting anything in the target theme.
     $block_storage = \Drupal::entityTypeManager()->getStorage('block');
     $blocks = $block_storage->loadByProperties(['theme' => $source_theme]);
-
-    // With nothing to copy, deleting the target's blocks is pure loss.
-    if (empty($blocks)) {
-      \Drupal::logger('solo_copy_blocks')->warning('Copy refused: the source theme @source has no blocks. The blocks in @target were left unchanged.', [
-        '@source' => $source_theme,
-        '@target' => $target_theme,
-      ]);
-      \Drupal::messenger()->addError(t('Nothing was copied: the source theme %source has no blocks. The blocks in %target were left unchanged.', [
-        '%source' => $source_theme,
-        '%target' => $target_theme,
-      ]));
-      return;
-    }
 
     // Replace the target theme's blocks with the source theme's.
     solo_copy_blocks__solo_remove_all_blocks($target_theme);
@@ -144,11 +185,8 @@ function _solo_copy_blocks_and_config_to_solo_theme($source_theme, $target_theme
         $new_region = isset($target_theme_regions[$current_region]) ? $current_region : $default_region;
       }
 
-      // Remove the old theme name from the block ID.
-      $block_id = preg_replace("/^{$source_theme}_/", '', $block_id);
-
       // Create a new block configuration for the target theme.
-      $new_block_id = "{$target_theme}_{$block_id}";
+      $new_block_id = _solo_copy_blocks_new_id($block_id, $source_theme, $target_theme);
       if (!$block_storage->load($new_block_id)) {
         $new_block_config = $block_storage->create([
           'id' => $new_block_id,
@@ -187,13 +225,6 @@ function _solo_copy_blocks_and_config_to_solo_theme($source_theme, $target_theme
       ]));
     }
   }
-  else {
-    \Drupal::logger('solo_copy_blocks')->error('Operation aborted because one or both of the themes are not installed. Source: @source, Target: @target', [
-      '@source' => $source_theme,
-      '@target' => $target_theme,
-    ]);
-    \Drupal::messenger()->addError(t('Operation aborted because one or both of the themes are not installed.'));
-  }
 }
 
 /**
@@ -202,11 +233,7 @@ function _solo_copy_blocks_and_config_to_solo_theme($source_theme, $target_theme
  * @param string $theme
  *   The machine name of the theme.
  */
-
-/**
- * Removes all blocks for a given theme.
- */
-function solo_copy_blocks__solo_remove_all_blocks($theme) {
+function solo_copy_blocks__solo_remove_all_blocks($theme): void {
   $block_storage = \Drupal::entityTypeManager()->getStorage('block');
   $blocks = $block_storage->loadByProperties(['theme' => $theme]);
   foreach ($blocks as $block) {

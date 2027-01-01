@@ -20,9 +20,10 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
  * nothing and the site lost its whole block layout: measured on sts.local,
  * 61 blocks became 0. The same happened with an empty source theme.
  *
- * WHAT THIS ENFORCES. Submitting the real form with Solo as the default theme
- * or with an empty default theme leaves Solo's blocks exactly as they were,
- * and the real migration (another theme into Solo) still replaces Solo's
+ * WHAT THIS ENFORCES. Submitting either step of the real form with Solo as the
+ * default theme or with an empty default theme leaves Solo's blocks exactly as
+ * they were. So does calling the copy itself, which has to refuse without the
+ * form. The real migration (another theme into Solo) still replaces Solo's
  * blocks with the copies.
  *
  * Red-proofed against the 1.0.x-dev .module at 3c5c510: the self-copy and the
@@ -37,6 +38,11 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 class SelfCopyGuardTest extends KernelTestBase {
 
   /**
+   * A copy the user confirmed before the site changed.
+   */
+  private const CONFIRMED_BEFORE = ['source' => 'stark', 'deleted' => 1, 'copied' => 1, 'blocks' => 'old'];
+
+  /**
    * {@inheritdoc}
    */
   protected static $modules = [
@@ -45,6 +51,11 @@ class SelfCopyGuardTest extends KernelTestBase {
     'user',
     // Solo's optional blocks carry request_path visibility, which needs it.
     'path_alias',
+    // Solo 2 needs Solo Utilities, which needs these.
+    'field',
+    'filter',
+    'text',
+    'node',
     'solo_copy_blocks',
   ];
 
@@ -54,6 +65,11 @@ class SelfCopyGuardTest extends KernelTestBase {
   protected function setUp(): void {
     parent::setUp();
     $this->installConfig(['system']);
+    // Solo 1 has no module dependency; Solo 2 cannot be installed without it.
+    if ($this->container->get('extension.list.module')->exists('solo_utilities')) {
+      $this->installEntitySchema('path_alias');
+      $this->container->get('module_installer')->install(['solo_utilities']);
+    }
     $this->container->get('theme_installer')->install(['stark', 'solo']);
     // Start from a known state: no block in either theme, whatever the themes
     // place on install. Each test creates exactly the blocks it counts.
@@ -77,6 +93,16 @@ class SelfCopyGuardTest extends KernelTestBase {
 
     $this->assertSame($before, $this->blockIds('solo'), 'Self-copy must not delete or add any Solo block.');
     $this->assertErrorContains('is the same as the target theme');
+
+    // The second step, confirmed before Solo became the default theme.
+    $this->submitCopyForm(self::CONFIRMED_BEFORE);
+    $this->assertSame($before, $this->blockIds('solo'), 'A confirmed self-copy must not delete or add any Solo block.');
+    $this->assertErrorContains('is the same as the target theme');
+
+    // The copy itself, without the form.
+    _solo_copy_blocks_and_config_to_solo_theme('solo', 'solo');
+    $this->assertSame($before, $this->blockIds('solo'), 'The copy itself must refuse a self-copy.');
+    $this->assertErrorContains('is the same as the target theme');
   }
 
   /**
@@ -93,6 +119,16 @@ class SelfCopyGuardTest extends KernelTestBase {
 
     $this->assertSame($before, $this->blockIds('solo'), 'An empty source must leave Solo untouched.');
     $this->assertErrorContains('has no blocks');
+
+    // The second step, confirmed while the default theme still had blocks.
+    $this->submitCopyForm(self::CONFIRMED_BEFORE);
+    $this->assertSame($before, $this->blockIds('solo'), 'A confirmed copy of an empty source must leave Solo untouched.');
+    $this->assertErrorContains('has no blocks');
+
+    // The copy itself, without the form.
+    _solo_copy_blocks_and_config_to_solo_theme('stark', 'solo');
+    $this->assertSame($before, $this->blockIds('solo'), 'The copy itself must refuse an empty source.');
+    $this->assertErrorContains('has no blocks');
   }
 
   /**
@@ -104,7 +140,7 @@ class SelfCopyGuardTest extends KernelTestBase {
     $this->placeBlock('stark', 'stark_alpha', 5, TRUE);
     $this->placeBlock('stark', 'stark_beta', -3, FALSE);
 
-    $this->submitCopyForm();
+    $this->submitCopyForm($this->submitCopyForm());
 
     $this->assertSame(['solo_alpha', 'solo_beta'], $this->blockIds('solo'));
     $alpha = Block::load('solo_alpha');
@@ -123,11 +159,18 @@ class SelfCopyGuardTest extends KernelTestBase {
 
   /**
    * Submits the module's own form, exactly as the admin page does.
+   *
+   * @param array<string, mixed>|null $confirm
+   *   What the first step stored, to submit the second step, which copies.
+   *
+   * @return array<string, mixed>|null
+   *   What this step stored for the next one.
    */
-  private function submitCopyForm(): void {
-    $form_state = new FormState();
+  private function submitCopyForm(?array $confirm = NULL): ?array {
+    $form_state = (new FormState())->set('confirm', $confirm);
     $this->container->get('form_builder')->submitForm(SoloCopyBlocksForm::class, $form_state);
     $this->assertSame([], $form_state->getErrors());
+    return $form_state->get('confirm');
   }
 
   /**
@@ -167,9 +210,11 @@ class SelfCopyGuardTest extends KernelTestBase {
 
   /**
    * Asserts that an error message containing a phrase was shown.
+   *
+   * It also clears the messages, so the next check cannot read an old one.
    */
   private function assertErrorContains(string $phrase): void {
-    $errors = array_map('strval', $this->container->get('messenger')->messagesByType('error'));
+    $errors = array_map('strval', $this->container->get('messenger')->deleteByType('error'));
     $this->assertNotEmpty($errors, 'An error message must explain why nothing was copied.');
     $this->assertStringContainsString($phrase, implode("\n", $errors));
   }
